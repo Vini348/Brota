@@ -26,21 +26,21 @@ const okData = (d) => d && typeof d === 'object' && !Array.isArray(d) && Object.
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const cleanName = (n) => (typeof n === 'string' ? n.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) : '');
 const normEmail = (e) => (typeof e === 'string' ? e.trim().toLowerCase() : '');
-const registrationOpen = () => cfg.allowRegistration && (!cfg.maxUsers || q.countUsers.get().n < cfg.maxUsers);
+const registrationOpen = async () => cfg.allowRegistration && (!cfg.maxUsers || (await q.countUsers()) < cfg.maxUsers);
 
 // Sessão = JWT assinado + registro no banco (jti). Logout, troca de senha e exclusão revogam de verdade.
-const issue = (res, id) => {
+const issue = async (res, id) => {
   const jti = randomUUID();
-  q.addSession.run(jti, id, Date.now() + 7 * DAY);
+  await q.addSession(jti, id, Date.now() + 7 * DAY);
   const t = jwt.sign({ jti }, cfg.jwtSecret, { algorithm: 'HS256', subject: String(id), expiresIn: '7d' });
   res.cookie(COOKIE, t, { ...cookieOpts, maxAge: 7 * DAY });
   return jti;
 };
 const readToken = (req) => jwt.verify(req.cookies?.[COOKIE] || '', cfg.jwtSecret, { algorithms: ['HS256'] });
-const requireAuth = (req, res, next) => {
+const requireAuth = async (req, res, next) => {
   try {
     const p = readToken(req);
-    const u = q.sessionUser.get(String(p.jti), Date.now());
+    const u = await q.sessionUser(String(p.jti), Date.now());
     if (!u || u.id !== Number(p.sub)) throw new Error('sessão inválida');
     req.user = u;
     req.jti = p.jti;
@@ -95,12 +95,12 @@ app.use(express.json({ limit: '600kb' }));
 app.use(cookieParser());
 app.use('/api', csrf);
 
-app.get('/healthz', (_req, res) => { try { q.ping.get(); res.json({ ok: true }); } catch { bad(res, 503, 'banco indisponível'); } });
+app.get('/healthz', async (_req, res) => { try { await q.ping(); res.json({ ok: true }); } catch { bad(res, 503, 'banco indisponível'); } });
 app.get('/privacidade', (_req, res) => res.type('html').send(policy));
-app.get('/api/config', (_req, res) => res.json({ registration: registrationOpen(), reset: resetEnabled }));
+app.get('/api/config', async (_req, res) => res.json({ registration: await registrationOpen(), reset: resetEnabled }));
 
 app.post('/api/auth/register', regLimit, async (req, res) => {
-  if (!registrationOpen()) return bad(res, 403, 'Os cadastros estão fechados no momento.');
+  if (!(await registrationOpen())) return bad(res, 403, 'Os cadastros estão fechados no momento.');
   const { email, password, accept } = req.body || {};
   const name = cleanName(req.body?.name);
   const em = normEmail(email);
@@ -109,11 +109,11 @@ app.post('/api/auth/register', regLimit, async (req, res) => {
   if (accept !== true) return bad(res, 400, 'Aceite a política de privacidade para criar a conta.');
   const hash = await bcrypt.hash(password, 12);
   try {
-    const id = q.addUser.run(em, hash, name).lastInsertRowid;
-    issue(res, id);
+    const id = await q.addUser(em, hash, name);
+    await issue(res, id);
     res.status(201).json({ email: em, name });
   } catch (e) {
-    if (String(e.code).startsWith('SQLITE_CONSTRAINT')) return bad(res, 409, 'Não foi possível criar a conta. Se você já tem cadastro, entre.');
+    if (/constraint/i.test(`${e.code} ${e.message}`)) return bad(res, 409, 'Não foi possível criar a conta. Se você já tem cadastro, entre.');
     throw e;
   }
 });
@@ -121,23 +121,23 @@ app.post('/api/auth/register', regLimit, async (req, res) => {
 app.post('/api/auth/login', loginLimit, async (req, res) => {
   const { email, password } = req.body || {};
   const em = normEmail(email);
-  const u = okEmail(em) ? q.userByEmail.get(em) : undefined;
+  const u = okEmail(em) ? await q.userByEmail(em) : undefined;
   const pw = typeof password === 'string' ? password.slice(0, 200) : '';
   const ok = await bcrypt.compare(pw, u?.pass_hash || DUMMY); // mesmo custo com ou sem usuário
   if (!u || !ok) return bad(res, 401, 'E-mail ou senha incorretos.');
-  issue(res, u.id);
+  await issue(res, u.id);
   res.json({ email: u.email, name: u.name });
 });
 
-app.post('/api/auth/logout', (req, res) => {
-  try { q.delSession.run(String(readToken(req).jti)); } catch { /* já sem sessão */ }
+app.post('/api/auth/logout', async (req, res) => {
+  try { await q.delSession(String(readToken(req).jti)); } catch { /* já sem sessão */ }
   res.clearCookie(COOKIE, cookieOpts);
   res.json({ ok: true });
 });
 app.get('/api/me', requireAuth, (req, res) => res.json({ email: req.user.email, name: req.user.name }));
-app.put('/api/profile', requireAuth, (req, res) => {
+app.put('/api/profile', requireAuth, async (req, res) => {
   const name = cleanName(req.body?.name);
-  q.setName.run(name, req.user.id);
+  await q.setName(name, req.user.id);
   res.json({ name });
 });
 
@@ -146,21 +146,21 @@ app.post('/api/auth/password', requireAuth, sensLimit, async (req, res) => {
   if (!(await bcrypt.compare(typeof current === 'string' ? current.slice(0, 200) : '', req.user.pass_hash))) return bad(res, 401, 'Senha atual incorreta.');
   if (!okPass(next)) return bad(res, 400, 'A nova senha deve ter de 10 a 72 caracteres.');
   if (next === current) return bad(res, 400, 'A nova senha deve ser diferente da atual.');
-  q.setPass.run(await bcrypt.hash(next, 12), req.user.id);
-  q.delOtherSessions.run(req.user.id, req.jti); // derruba os outros dispositivos
+  await q.setPass(await bcrypt.hash(next, 12), req.user.id);
+  await q.delOtherSessions(req.user.id, req.jti); // derruba os outros dispositivos
   res.json({ ok: true });
 });
 
 // Resposta idêntica exista o e-mail ou não (não revela quem tem conta).
-app.post('/api/auth/forgot', forgotLimit, (req, res) => {
+app.post('/api/auth/forgot', forgotLimit, async (req, res) => {
   const em = normEmail(req.body?.email);
   res.json({ ok: true });
   try {
     if (!resetEnabled || !okEmail(em)) return;
-    const u = q.userByEmail.get(em);
-    if (!u || Date.now() - (q.lastReset.get(u.id).c || 0) < 2 * 60e3) return;
+    const u = await q.userByEmail(em);
+    if (!u || Date.now() - (await q.lastReset(u.id)) < 2 * 60e3) return;
     const raw = randomBytes(32).toString('base64url');
-    q.addReset.run(sha(raw), u.id, Date.now() + 30 * 60e3, Date.now());
+    await q.addReset(sha(raw), u.id, Date.now() + 30 * 60e3, Date.now());
     const link = `${cfg.appUrl || `http://localhost:${cfg.port}`}/#reset=${raw}`;
     sendMail(u.email, 'Brota: recuperação de senha',
       `Recebemos um pedido para redefinir a senha da sua conta no Brota.\n\nUse este link (vale por 30 minutos e funciona uma única vez):\n${link}\n\nSe não foi você, ignore este e-mail: nada será alterado.`)
@@ -171,38 +171,38 @@ app.post('/api/auth/forgot', forgotLimit, (req, res) => {
 app.post('/api/auth/reset', sensLimit, async (req, res) => {
   const { token, password } = req.body || {};
   if (!okPass(password)) return bad(res, 400, 'A senha deve ter de 10 a 72 caracteres.');
-  const row = typeof token === 'string' && token.length < 200 ? q.resetByHash.get(sha(token), Date.now()) : undefined;
+  const row = typeof token === 'string' && token.length < 200 ? await q.resetByHash(sha(token), Date.now()) : undefined;
   if (!row) return bad(res, 400, 'Link inválido ou expirado. Peça um novo.');
-  q.setPass.run(await bcrypt.hash(password, 12), row.user_id);
-  q.delUserResets.run(row.user_id);
-  q.delUserSessions.run(row.user_id);
+  await q.setPass(await bcrypt.hash(password, 12), row.user_id);
+  await q.delUserResets(row.user_id);
+  await q.delUserSessions(row.user_id);
   res.json({ ok: true });
 });
 
-app.get('/api/data', requireAuth, (req, res) => {
-  const r = q.getData.get(req.user.id);
+app.get('/api/data', requireAuth, async (req, res) => {
+  const r = await q.getData(req.user.id);
   res.json(r ? { data: JSON.parse(r.data), version: r.version } : { data: null, version: 0 });
 });
 
-app.put('/api/data', requireAuth, (req, res) => {
+app.put('/api/data', requireAuth, async (req, res) => {
   const { data, version } = req.body || {};
   if (!okData(data) || !Number.isInteger(version) || version < 0) return bad(res, 400, 'Dados inválidos.');
   const s = JSON.stringify(data);
   if (s.length > 512e3) return bad(res, 413, 'Dados grandes demais.');
-  const cur = q.getData.get(req.user.id);
+  const cur = await q.getData(req.user.id);
   if (!cur) {
     if (version !== 0) return bad(res, 409, 'Versão desatualizada.');
-    q.insData.run(req.user.id, s);
+    await q.insData(req.user.id, s);
     return res.json({ version: 1 });
   }
-  if (q.updData.run(s, req.user.id, version).changes !== 1) return bad(res, 409, 'Versão desatualizada.');
+  if ((await q.updData(s, req.user.id, version)) !== 1) return bad(res, 409, 'Versão desatualizada.');
   res.json({ version: version + 1 });
 });
 
 app.delete('/api/account', requireAuth, sensLimit, async (req, res) => {
   const pw = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : '';
   if (!(await bcrypt.compare(pw, req.user.pass_hash))) return bad(res, 401, 'Senha incorreta.');
-  q.delUser.run(req.user.id); // dados, sessões e tokens somem junto (ON DELETE CASCADE)
+  await q.delUser(req.user.id); // dados, sessões e tokens somem junto (ON DELETE CASCADE)
   res.clearCookie(COOKIE, cookieOpts);
   res.json({ ok: true });
 });

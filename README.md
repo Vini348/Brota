@@ -8,11 +8,11 @@ Painel 70/30, metas (SMART), reserva de emergência, cartão de crédito, renda 
 | Camada | Tecnologia |
 |---|---|
 | Servidor | Node.js 22+ · Express 5 |
-| Banco | SQLite (`better-sqlite3`), consultas parametrizadas |
+| Banco | **Turso** (SQLite na nuvem, via `@libsql/client`) ou arquivo SQLite local; consultas parametrizadas |
 | Login | e-mail + senha (bcrypt, custo 12) · JWT em cookie `HttpOnly` + `SameSite=Strict`, **com sessão registrada no banco** (logout e troca de senha revogam de verdade) |
 | E-mail | `nodemailer` (SMTP opcional) para recuperação de senha |
 | Front-end | HTML/CSS/JS puro em `public/`, fonte hospedada localmente (nenhuma requisição a terceiros) |
-| Testes | `node:test` + `jsdom` (28 testes) |
+| Testes | `node:test` + `jsdom` (32 testes) |
 
 ## Rodando localmente
 
@@ -27,12 +27,12 @@ Sem SMTP em desenvolvimento, o link de "Esqueci minha senha" aparece no console 
 
 ## Checklist para o teste público
 
-1. Hospede em um serviço com **Node 22+ e disco persistente** e sirva por **HTTPS** (`render.yaml` e `Dockerfile` prontos; ver *Deploy*).
+1. Crie um banco no **Turso** (gratuito) e hospede em um serviço com **Node 22+** servido por **HTTPS** (`render.yaml` e `Dockerfile` prontos; ver *Deploy*).
 2. Defina no painel do host: `JWT_SECRET` (o Render gera sozinho), `NODE_ENV=production`, `TRUST_PROXY=1`, `APP_URL` (endereço público, sem barra no fim) e `CONTACT_EMAIL`.
 3. Configure SMTP (`SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`) para a recuperação de senha. Sem isso o link fica escondido em produção.
 4. Use `MAX_USERS` (ex.: 50) para limitar o teste e `ALLOW_REGISTRATION=false` quando quiser fechar.
 5. Faça um teste real: criar conta → salvar dados → sair → entrar → recuperar senha → excluir conta.
-6. Copie os backups para fora do servidor (ver *Backups*).
+6. No Turso, confira a política de backup do seu plano. No modo arquivo local, copie os backups para fora do servidor.
 7. Leia e adapte a política de privacidade (`src/privacidade.html`). É um modelo, não parecer jurídico.
 8. Confirme que o nome **Brota** está livre (INPI e redes) e que você pode usar o conteúdo do planner de origem.
 
@@ -81,11 +81,16 @@ Escritas exigem `X-Brota: 1`.
 
 ## Deploy
 
-*Render:* conecte o repositório, use o `render.yaml` (Blueprint) e preencha as variáveis marcadas com `sync: false`. O disco persistente exige plano pago.
+*Render (gratuito + Turso):* crie o banco no Turso, conecte o repositório no Render, use o `render.yaml` (Blueprint) e preencha as variáveis marcadas com `sync: false`.
 *Docker:* `docker build -t brota .` e `docker run -d -p 3000:3000 -v brota-data:/app/data --env-file .env -e NODE_ENV=production -e TRUST_PROXY=1 brota`. Ou `docker compose up -d`.
 > Os arquivos de deploy (`render.yaml`, `Dockerfile`, `docker-compose.yml`) não puderam ser executados no ambiente em que o projeto foi criado. Faça o primeiro deploy com atenção aos logs.
 
-## Backups
+## Banco de dados
+
+- **Com `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`:** os dados ficam no Turso (nuvem), sobrevivem a reinícios e a deploys e permitem usar o Render gratuito. Backups e restauração são feitos pelo painel do Turso. Se a conexão `libsql://` falhar, troque o início da URL por `https://`.
+- **Sem essas variáveis:** usa o arquivo `DB_PATH` (desenvolvimento, testes ou servidor com disco próprio).
+
+## Backups (somente modo arquivo local)
 
 O servidor faz uma cópia consistente do banco a cada 24 h (`BACKUP_INTERVAL_HOURS`) em `BACKUP_DIR`, guarda as últimas 7 (`BACKUP_KEEP`) e restringe a permissão (600). **Isso fica no mesmo disco**: copie para outro lugar periodicamente (ex.: `scp`, `rclone`, armazenamento do provedor). Para restaurar, pare o servidor e substitua `DB_PATH` por uma cópia.
 

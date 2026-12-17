@@ -4,7 +4,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import jwt from 'jsonwebtoken';
-import Database from 'better-sqlite3';
+import { createClient } from '@libsql/client';
 
 const tmp = path.join(os.tmpdir(), `brota-test-${process.pid}`);
 Object.assign(process.env, {
@@ -184,8 +184,8 @@ test('backup: gera cópia consistente, com permissão restrita e retenção', as
   const f = await backupNow();
   // Windows não aplica permissões Unix (chmod); a checagem vale em Linux/macOS, onde o servidor roda.
   if (process.platform !== 'win32') assert.equal(fs.statSync(f).mode & 0o777, 0o600);
-  const b = new Database(f, { readonly: true });
-  assert.ok(b.prepare('SELECT COUNT(*) n FROM users').get().n >= 2);
+  const b = createClient({ url: 'file:' + f });
+  assert.ok(Number((await b.execute('SELECT COUNT(*) AS n FROM users')).rows[0].n) >= 2);
   b.close();
 });
 
@@ -194,10 +194,26 @@ test('excluir conta: exige senha, apaga dados e sessões', async () => {
   assert.equal((await call('DELETE', '/api/account', { password: PW }, cb)).s, 200);
   assert.equal((await call('GET', '/api/me', undefined, cb)).s, 401);
   assert.equal((await call('POST', '/api/auth/login', { email: 'bia@exemplo.com', password: PW })).s, 401);
+  const chk = createClient({ url: 'file:' + process.env.DB_PATH });
+  for (const t of ['user_data', 'sessions', 'reset_tokens']) {
+    const n = (await chk.execute(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id NOT IN (SELECT id FROM users)`)).rows[0].n;
+    assert.equal(Number(n), 0, `${t}: sobrou lixo de conta excluída`);
+  }
+  chk.close();
 });
 
 test('rate limit: bloqueia força bruta no login (deve ser o último)', async () => {
   let last = 0;
   for (let i = 0; i < 15 && last !== 429; i++) last = (await call('POST', '/api/auth/login', { email: 'ana@exemplo.com', password: 'errada-errada-1' })).s;
   assert.equal(last, 429);
+});
+
+test('config do Turso: URL remota sem token impede o servidor de iniciar', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['src/server.js'], {
+    cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 15000,
+    env: { PATH: process.env.PATH, JWT_SECRET: 'x'.repeat(48), TURSO_DATABASE_URL: 'libsql://exemplo.turso.io' },
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /TURSO_AUTH_TOKEN/);
 });

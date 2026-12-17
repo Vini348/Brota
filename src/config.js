@@ -10,6 +10,8 @@ export const cfg = {
   port: Number(e.PORT) || 3000,
   jwtSecret: e.JWT_SECRET || '',
   dbPath: e.DB_PATH || './data/brota.db',
+  tursoUrl: e.TURSO_DATABASE_URL || '', // se definido, usa o Turso (nuvem) em vez de arquivo local
+  tursoToken: e.TURSO_AUTH_TOKEN || '',
   trustProxy: tp === '' ? false : /^\d+$/.test(tp) ? Number(tp) : tp === 'true' ? 1 : tp,
   cookieSecure: e.COOKIE_SECURE ? e.COOKIE_SECURE === 'true' : prod,
   allowRegistration: e.ALLOW_REGISTRATION !== 'false',
@@ -28,6 +30,10 @@ export const cfg = {
 
 if (cfg.jwtSecret.length < 32) {
   console.error('JWT_SECRET ausente ou curto (mínimo 32 caracteres). Rode "npm run gen-secret" e coloque no .env.');
+  process.exit(1);
+}
+if (cfg.tursoUrl && !cfg.tursoUrl.startsWith('file:') && !cfg.tursoToken) {
+  console.error('TURSO_AUTH_TOKEN é obrigatório quando TURSO_DATABASE_URL aponta para o Turso.');
   process.exit(1);
 }
 if (cfg.smtp && !cfg.appUrl) {

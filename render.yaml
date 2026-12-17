@@ -1,21 +1,25 @@
-# Blueprint do Render. Disco persistente exige plano pago (starter).
+# Blueprint do Render (plano gratuito). O banco fica no Turso, então não é preciso disco persistente.
+# O serviço gratuito "dorme" após 15 min sem acesso e leva cerca de 1 min para acordar.
 services:
   - type: web
     name: brota
     runtime: node
-    plan: starter
+    plan: free
+    region: virginia   # mais perto do Brasil entre as regiões do Render; crie o Turso em aws-us-east-1 (Virginia)
     buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /healthz
-    disk: { name: brota-data, mountPath: /var/data, sizeGB: 1 }
     envVars:
       - { key: NODE_VERSION, value: "22" }
       - { key: NODE_ENV, value: production }
       - { key: TRUST_PROXY, value: "1" }
-      - { key: DB_PATH, value: /var/data/brota.db }
-      - { key: BACKUP_DIR, value: /var/data/backups }
       - { key: MAX_USERS, value: "50" }
       - { key: JWT_SECRET, generateValue: true }   # gerado pelo Render, nunca vai para o Git
+      - { key: TURSO_DATABASE_URL, sync: false }   # ex.: libsql://brota-seuusuario.turso.io
+      - { key: TURSO_AUTH_TOKEN, sync: false }
       - { key: APP_URL, sync: false }              # ex.: https://brota.onrender.com
       - { key: CONTACT_EMAIL, sync: false }
-
+      - { key: SMTP_HOST, sync: false }
+      - { key: SMTP_USER, sync: false }
+      - { key: SMTP_PASS, sync: false }
+      - { key: MAIL_FROM, sync: false }
