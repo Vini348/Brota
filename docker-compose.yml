@@ -1,0 +1,12 @@
+services:
+  brota:
+    build: .
+    ports: ["3000:3000"]
+    env_file: .env          # suas secrets ficam só no .env (fora do Git e da imagem)
+    environment:
+      NODE_ENV: production
+      COOKIE_SECURE: "false"  # use "true" (ou remova) quando houver HTTPS na frente
+    volumes: ["brota-data:/app/data"]
+    restart: unless-stopped
+volumes:
+  brota-data:

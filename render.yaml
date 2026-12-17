@@ -1,0 +1,24 @@
+# Blueprint do Render. Disco persistente exige plano pago (starter).
+services:
+  - type: web
+    name: brota
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    disk: { name: brota-data, mountPath: /var/data, sizeGB: 1 }
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: NODE_ENV, value: production }
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: DB_PATH, value: /var/data/brota.db }
+      - { key: BACKUP_DIR, value: /var/data/backups }
+      - { key: MAX_USERS, value: "50" }
+      - { key: JWT_SECRET, generateValue: true }   # gerado pelo Render, nunca vai para o Git
+      - { key: APP_URL, sync: false }              # ex.: https://brota.onrender.com
+      - { key: CONTACT_EMAIL, sync: false }
+      - { key: SMTP_HOST, sync: false }
+      - { key: SMTP_USER, sync: false }
+      - { key: SMTP_PASS, sync: false }
+      - { key: MAIL_FROM, sync: false }
